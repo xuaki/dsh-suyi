@@ -29,7 +29,7 @@ from .ui import PAGE
 
 # 构建戳：服务代码一改就换一个。DSH 的 bootstrap 会比对它，
 # 不一致就自己重启服务——改 Python 不用再手动杀进程（2026-11-07 加）。
-SERVICE_BUILD = "2026-12-03-weight3"
+SERVICE_BUILD = "2026-12-03-my-weight"
 
 
 def _write_text_atomic(path: str, text: str, *, only_if_changed: bool = True) -> bool:
@@ -64,6 +64,14 @@ class ObserveIn(BaseModel):
     tier: str = "attention"
     strength: float = 0.6
     metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class MemoryWeightIn(BaseModel):
+    """我给一条记忆称重（2026-12-03：「你觉得重要不重要的自己加个权重可以吗」）。"""
+
+    memory_id: str
+    weight: float
+    reason: str = ""
 
 
 class RetrieveIn(BaseModel):
@@ -223,6 +231,62 @@ def create_app(service: PersonaMemoryService) -> FastAPI:
     profile_path = None
     if service.persona_path:
         profile_path = os.path.join(os.path.dirname(service.persona_path), "profile.md")
+
+    @app.post("/memory/weight")
+    def set_memory_weight(body: MemoryWeightIn) -> Dict[str, Any]:
+        """我自己给一条记忆称重。
+
+        他 2026-12-03 说的：「你觉得重要不重要的自己加个权重可以吗」
+        —— 可以。规则只是兜底，判断权归我。
+        写进 metadata.my_weight + 理由，读取时优先用它（见 salience.effective_weight）。
+        """
+        cur = service.mnemosyne.get_memory(body.memory_id)
+        merged = dict(cur.get("metadata") or {})
+        merged["my_weight"] = float(max(0.0, min(1.0, body.weight)))
+        if body.reason:
+            merged["my_weight_reason"] = str(body.reason)[:300]
+        merged["weight_by"] = "model"
+        service.mnemosyne.update_memory(body.memory_id, metadata=merged)
+        return {
+            "ok": True,
+            "memory_id": body.memory_id,
+            "my_weight": merged["my_weight"],
+            "rule_weight": merged.get("weight"),
+            "reason": merged.get("my_weight_reason", ""),
+        }
+
+    @app.get("/memories/weighted")
+    def weighted_memories(limit: int = 20, min_weight: float = 0.0) -> Dict[str, Any]:
+        """按**实际重量**（我说的优先）排的记忆列表。
+
+        看板用它：口水话自动沉底，真正重要的话浮上来。
+        """
+        from .salience import effective_weight, salience_label
+
+        try:
+            rows = service.mnemosyne.search(query="", limit=max(50, min(limit * 5, 300)))
+        except Exception as e:  # noqa: BLE001
+            return {"items": [], "count": 0, "error": str(e)}
+        scored = []
+        for m in rows:
+            if str(m.get("status") or "active") not in ("active", "candidate"):
+                continue
+            w, by = effective_weight(m.get("metadata") or {})
+            if w < min_weight:
+                continue
+            scored.append(
+                {
+                    "memory_id": m.get("id"),
+                    "content": str(m.get("content") or "")[:200],
+                    "weight": round(w, 3),
+                    "weight_by": by,
+                    "label": salience_label(w),
+                    "reason": str((m.get("metadata") or {}).get("my_weight_reason") or ""),
+                    "created_at": m.get("created_at"),
+                }
+            )
+        scored.sort(key=lambda x: -x["weight"])
+        return {"count": len(scored), "items": scored[: max(1, min(limit, 100))]}
 
     @app.get("/health")
     def health() -> Dict[str, Any]:

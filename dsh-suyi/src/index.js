@@ -1107,6 +1107,23 @@ export function apply(ctx) {
     output: jsonOutput('交接文档保存到哪、多大、以及下一步该做什么'),
   };
 
+  const weightSpec = {
+    name: 'su_weight',
+    description:
+      '我给一条记忆称重（0~1）。规则只是兜底，判断权归我——读完一句话觉得它重，就给它重，并且写清「为什么重」。' +
+      '用在：发现某句其实很重要但被规则轻判了；或者某句被高估了，我想把它压下去。',
+    parameters: {
+      type: 'object',
+      properties: {
+        memory_id: { type: 'string', description: '要称重的记忆 id（从 su_recall 结果里拿）' },
+        weight: { type: 'number', description: '0~1。0.8+ 是「一句话定调子」，0.5~0.8 重要，0.2~0.5 普通，<0.2 口水' },
+        reason: { type: 'string', description: '为什么给它这个重量——这句是给以后的我读的' },
+      },
+      required: ['memory_id', 'weight'],
+    },
+    output: jsonOutput('记忆的新重量，以及我写的理由'),
+  };
+
   const specs = [
     healthToolSpec(),
     recallToolSpec(),
@@ -1121,6 +1138,7 @@ export function apply(ctx) {
     interestNoteToolSpec(),
     forgetToolSpec(),
     handoffSpec,
+    weightSpec,
   ];
 
   const executors = {
@@ -1329,6 +1347,12 @@ export function apply(ctx) {
         hint: '开个新会话，它会自动读到这份文档接着做。',
       };
     },
+    su_weight: async (args) =>
+      client.setMemoryWeight({
+        memoryId: args.memory_id,
+        weight: Number(args.weight),
+        reason: args.reason || '',
+      }),
   };
 
   for (const spec of specs) {

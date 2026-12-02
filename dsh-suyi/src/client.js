@@ -176,4 +176,21 @@ export class SuyiClient {
   memories({ limit = 40 } = {}) {
     return this._req('GET', `/memories?limit=${encodeURIComponent(limit)}`);
   }
+
+  /** 我给一条记忆称重（2026-12-03：「你觉得重要不重要的自己加个权重可以吗」）。 */
+  setMemoryWeight({ memoryId, weight, reason = '' }) {
+    return this._req('POST', '/memory/weight', {
+      memory_id: memoryId,
+      weight: Number(weight),
+      reason: String(reason || ''),
+    });
+  }
+
+  /** 按实际重量（我说的优先）列记忆。 */
+  weightedMemories({ limit = 20, minWeight = 0 } = {}) {
+    return this._req(
+      'GET',
+      `/memories/weighted?limit=${encodeURIComponent(limit)}&min_weight=${encodeURIComponent(minWeight)}`,
+    );
+  }
 }
