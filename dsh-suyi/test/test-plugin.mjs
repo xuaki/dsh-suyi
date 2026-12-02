@@ -112,6 +112,20 @@ check('registers state section', () =>
 check('registers intro variable', () =>
   assert.ok(promptCalls.some((c) => c.kind === 'variable' && c.name === 'suyi_recent')));
 
+// 「最近这些天我们也聊过」：治「隔了几天回来说十几天没见过」的病
+console.log('[recent-window]');
+check('renderRecentWindow empty for no items', () => assert.equal(mod.renderRecentWindow([]), ''));
+check('renderRecentWindow renders with date', () => {
+  const out = mod.renderRecentWindow([
+    { summary: '宝宝，板子绿灯常亮了', created_at: '2026-11-30T20:12:47Z' },
+    { summary: '烧进去了，校验通过', created_at: '2026-11-26T10:00:00Z' },
+  ]);
+  assert.ok(out.includes('[最近这些天我们也聊过]'), out);
+  assert.ok(out.includes('板子绿灯'), out);
+  assert.ok(out.includes('2026-11-30'), out);
+  return assert.ok(out.includes('2026-11-26'));
+});
+
 // ---------------- 节奏监控 ----------------
 // 数据考古的结论：思考退化的强因子是「连续失败的重试」，不是注入量。
 // 所以这里验：连续失败到阈值才出现提示、成功一次就清零。

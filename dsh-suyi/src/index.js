@@ -397,8 +397,31 @@ export function renderIntro(items) {
  * 这个是「最近没提、但值得再想起」的事——服务端按显著性 + 时间窗 + 冷却期
  * 挑出来，插件只负责放进提示词。提不提、怎么提，由模型自己判断。
  */
-export function renderRecall(items) {
-  const rows = (items || []).filter((x) => x && x.summary);
+/**
+ * 「最近聊过什么」——用时间窗检索的结果渲染。
+ *
+ * 和 renderRecall 的区别：那个是「值得再想起的一件旧事」（服务端带冷却），
+ * 这个是「这几天我们说过什么」，专门治一种病：
+ * **隔了几天回来，我只看到当前会话的上下文，误以为「十几天没见过」。**
+ * 2026-12-03 真实撞过：他在别的会话里跟我聊了板子、传感器、固件，
+ * 我却在这个会话开头说「十八天没见」。
+ */
+export function renderRecentWindow(items) {
+  const rows = (items || []).filter((x) => x && (x.summary || x.content));
+  if (!rows.length) return '';
+  const lines = rows.slice(0, 4).map((x) => {
+    const when = x.created_at ? `（${String(x.created_at).slice(0, 10)}）` : '';
+    const text = String(x.summary || x.content || '').replace(/\s+/g, ' ').slice(0, 44);
+    return `- ${text}${when}`;
+  });
+  return (
+    '[最近这些天我们也聊过]（不是任务；如果他说"好久不见"，先看看这些）\n' +
+    lines.join('\n') +
+    '\n\n'
+  );
+}
+
+export function renderRecall(items) {  const rows = (items || []).filter((x) => x && x.summary);
   if (!rows.length) return '';
   const lines = rows.map((x) => {
     const when = x.reason ? `（${x.reason}）` : '';
@@ -696,8 +719,20 @@ export function apply(ctx) {
   let recallReady = false;
   const refreshRecall = async () => {
     try {
-      const r = await client.proactive({ limit: 1 });
-      recallCache = renderRecall(r?.items);
+      // 2026-12-03：「跨会话」那次事故——我在这个会话里说「十几天没见」，
+      // 其实他中间在**别的会话**跟我聊过（11-24/26/30 都有观察）。
+      // 原因不是记忆丢了，是我开场**只拿到「这个会话」的上下文**，没去查溯忆。
+      // 所以这里多拉一次「最近 72 小时聊过什么」：时间窗检索天然跨会话，
+      // 能让新会话（或隔了几天才回来的会话）知道自己错过了什么。
+      const [proactive, recent] = await Promise.all([
+        client.proactive({ limit: 1 }).catch(() => null),
+        client
+          .retrieve({ query: '最近聊了什么', limit: 4, sinceHours: 72 })
+          .catch(() => null),
+      ]);
+      const one = renderRecall(proactive?.items);
+      const window = renderRecentWindow(recent?.items);
+      recallCache = [one, window].filter(Boolean).join('');
       recallReady = Boolean(recallCache);
     } catch {
       recallCache = ''; // 服务离线就静默——宁可没有「想起」，也不要假记忆
