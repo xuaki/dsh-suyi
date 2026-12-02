@@ -29,7 +29,7 @@ from .ui import PAGE
 
 # 构建戳：服务代码一改就换一个。DSH 的 bootstrap 会比对它，
 # 不一致就自己重启服务——改 Python 不用再手动杀进程（2026-11-07 加）。
-SERVICE_BUILD = "2026-12-03-promote-weight"
+SERVICE_BUILD = "2026-12-03-weight-in-retrieval2"
 
 
 def _write_text_atomic(path: str, text: str, *, only_if_changed: bool = True) -> bool:
@@ -663,11 +663,25 @@ def create_app(service: PersonaMemoryService) -> FastAPI:
 
     @app.get("/memories")
     def memories(limit: int = 300) -> Dict[str, Any]:
-        """列记忆（给看板用）。权威源是 mnemosyne，这里只做转发。"""
+        """列记忆（给看板用）。权威源是 mnemosyne，这里只做转发。
+
+        2026-12-03：每条带上 `weight` / `weight_label` / `weight_by`，
+        看板才能按「重要的在前」排——否则口水话永远占满第一屏。
+        """
         try:
             rows = service.mnemosyne.search(query="", limit=limit)
         except Exception as e:  # noqa: BLE001
             return {"items": [], "count": 0, "error": str(e)}
+        try:
+            from .salience import effective_weight, salience_label
+
+            for r in rows:
+                w, by = effective_weight(r.get("metadata") or {})
+                r["weight"] = round(w, 3)
+                r["weight_label"] = salience_label(w)
+                r["weight_by"] = by
+        except Exception:  # noqa: BLE001 —— 算重量坏了不该让看板空白
+            pass
         return {"items": rows, "count": len(rows)}
 
     return app

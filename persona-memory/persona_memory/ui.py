@@ -52,6 +52,13 @@ PAGE = r"""<!DOCTYPE html>
   .mood{font-size:13px;color:var(--muted);margin-bottom:14px;line-height:1.9}
   /* 「X 分钟前更新」：分子都在基线时用它区分「平静」和「断线」 */
   .fresh{color:var(--warm);opacity:.75}
+  /* 记忆重量徽章：定调/重要/普通/口水 四档，颜色递减 */
+  .wbadge{display:inline-block;padding:1px 6px;border-radius:6px;font-size:11px;
+    font-variant-numeric:tabular-nums;margin-right:6px}
+  .wbadge.ding{background:rgba(255,140,80,.18);color:#ff9a6c;font-weight:600}
+  .wbadge.imp{background:rgba(255,180,90,.12);color:#ffb45a}
+  .wbadge.ord{background:rgba(160,160,160,.10);color:#9a9a9a}
+  .wbadge.chat{background:rgba(120,120,120,.07);color:#6f6f6f}
   .mood b{color:var(--text);font-weight:600}
   .mol{display:flex;flex-direction:column;gap:7px}
   .mrow{display:grid;grid-template-columns:64px 1fr 40px;gap:8px;align-items:center;font-size:12px}
@@ -331,22 +338,32 @@ function renderMemories(payload) {
     $('#mems').innerHTML = '<div class="empty">还没有记忆。说句话给它听。</div>';
     return;
   }
+  // 排序（2026-12-03）：**重量优先**，然后才是状态和时间。
+  // 之前只按状态+时间排，结果口水话永远占满第一屏，
+  // 他说的「面板记的全是口水话」就是这么来的。
   const order = { active: 0, candidate: 1, superseded: 2, invalidated: 3 };
   items.sort((a, b) => {
+    const wa = Number(a.weight ?? 0.3), wb = Number(b.weight ?? 0.3);
+    if (Math.abs(wa - wb) > 0.05) return wb - wa;
     const oa = order[a.status] ?? 9, ob = order[b.status] ?? 9;
     if (oa !== ob) return oa - ob;
     return String(b.created_at || '').localeCompare(String(a.created_at || ''));
   });
-  $('#mems').innerHTML = items.map((m) => `
+  const WCLASS = (w) => (w >= 0.8 ? 'ding' : w >= 0.5 ? 'imp' : w >= 0.2 ? 'ord' : 'chat');
+  $('#mems').innerHTML = items.map((m) => {
+    const w = Number(m.weight ?? 0.3);
+    const by = m.weight_by === 'me' ? '我定的' : m.weight_by === 'rule' ? '规则' : '';
+    return `
     <div class="mem ${esc(m.status)}">
       <div class="mtext">${esc(m.content)}</div>
       <div class="mmeta">
+        <span class="wbadge ${WCLASS(w)}">${esc(m.weight_label || '')} ${w.toFixed(2)}${by ? ' · ' + by : ''}</span>
         <span class="badge ${esc(m.status)}">${esc(STATUS_ZH[m.status] || m.status)}</span>
         <span>${esc(TYPE_ZH[m.type] || m.type || '')}</span>
         <span>${esc((m.created_at || '').replace('T', ' ').slice(0, 16))}</span>
-        <span>${esc(String(m.id || '').slice(-6))}</span>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 load();

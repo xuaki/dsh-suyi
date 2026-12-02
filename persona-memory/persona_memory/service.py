@@ -742,6 +742,10 @@ class PersonaMemoryService:
                 "score": round(score, 4),
                 "literal_relevance": round(lit, 3),
                 "occurred_at": m.get("created_at"),
+                # 带上 metadata：后面的「重量加权」要用它（weight / my_weight）。
+                # 2026-12-03 踩过：这里没带，加权那段的 effective_weight 永远拿到空
+                # → 一律按 0.3 中性处理 → 等于没加权，但代码看起来是好的。
+                "metadata": m.get("metadata") or {},
             }
 
         # 语义命中叠加（Milvus 的 COSINE 返回的是**相似度**，不是距离。
@@ -845,6 +849,27 @@ class PersonaMemoryService:
                 if w != 1.0:
                     r["usage_weight"] = w
                     r["final"] = round(float(r.get("final", 0.0)) * w, 4)
+
+        # 记忆重量：重要的更容易被想起（2026-12-03）。
+        #
+        # 这是「分层」真正起作用的地方——不只是看板上排个序，
+        # 而是**重要的东西该更容易被召回**。否则 weight 就只是个装饰。
+        #
+        # 幅度刻意做得温和（w=1.0 抬 35%，w=0.0 压 15%），不让它盖过相关性和时间：
+        # 重量是「加一点权重」，不是「一票决定」。一句话再重要，
+        # 如果跟这次问的完全不相关，也不该被硬塞进答案里。
+        try:
+            from .salience import effective_weight
+
+            for r in ranked:
+                w, by = effective_weight(r.get("metadata") or {})
+                factor = 1.0 + (w - 0.3) * 0.5
+                if abs(factor - 1.0) > 1e-6:
+                    r["mem_weight"] = round(w, 3)
+                    r["mem_weight_by"] = by
+                    r["final"] = round(float(r.get("final", 0.0)) * factor, 4)
+        except Exception:  # noqa: BLE001 —— 加权坏了不该让召回整体失败
+            pass
 
         # 路由（Routed CL 最小版）：先判断「这次问的是哪类问题」，
         # 再把同簇的记忆往前排。分不出类型就不动——分错比不分更糟。
