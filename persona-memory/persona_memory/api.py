@@ -29,7 +29,7 @@ from .ui import PAGE
 
 # 构建戳：服务代码一改就换一个。DSH 的 bootstrap 会比对它，
 # 不一致就自己重启服务——改 Python 不用再手动杀进程（2026-11-07 加）。
-SERVICE_BUILD = "2026-12-03-emotion-cues"
+SERVICE_BUILD = "2026-12-03-weight3"
 
 
 def _write_text_atomic(path: str, text: str, *, only_if_changed: bool = True) -> bool:
@@ -291,6 +291,25 @@ def create_app(service: PersonaMemoryService) -> FastAPI:
             gap_store.harvest(body.text or "", role=role)
         except Exception:  # noqa: BLE001
             pass
+        # 记忆重量（2026-12-03）：他说「面板记的全是口水话」。
+        # 那句话其实**记下来了**（10-31 凌晨四点：「溯忆是你的…这系统就是你的一部分构成」），
+        # 只是和「重启了喔」同权，所以看板上永远先看到口水话。
+        # 这里算一个 0~1 的「重量」写进 metadata；召回加权和看板排序用它。
+        # ⚠️ key 叫 `weight` 不叫 `salience`：`salience` 在 service.py 里已经有主人了
+        # （= 上下文显著性，跟着唤醒度走，service.py:540 会把它写进 metadata），
+        # 用同一个 key 会被那行覆盖掉——2026-12-03 实测踩过。
+        try:
+            from .salience import compute_salience, salience_label
+
+            weight, _weight_detail = compute_salience(text, role=role)
+            body.metadata = dict(body.metadata or {})
+            body.metadata["weight"] = weight
+            body.metadata["weight_label"] = salience_label(weight)
+        except Exception as _e:  # noqa: BLE001 —— 打分坏了不该挡住记忆写入
+            # 但也不能静默：2026-12-03 就是这里吞了异常，导致 weight 一直没落库。
+            import sys as _sys
+
+            print(f"[weight] 打分失败：{type(_e).__name__}: {_e}", file=_sys.stderr, flush=True)
         r = service.observe(
             body.text,
             source_kind=body.source_kind,

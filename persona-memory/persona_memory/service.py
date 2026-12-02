@@ -524,7 +524,7 @@ class PersonaMemoryService:
             existing = self._find_existing_memory(text)
             if existing is not None:
                 base.memory_id = str(existing.get("id", ""))
-                self._ensure_metadata(base.memory_id, text, tier, strength, role=role)
+                self._ensure_metadata(base.memory_id, text, tier, strength, role=role, extra=metadata)
             else:
                 created_new = True
                 # 链式召回：先建记忆，再在 _ensure_metadata 里算 links
@@ -539,10 +539,14 @@ class PersonaMemoryService:
                         "strength": strength,
                         "salience": float(self.persona.effects()["memory_salience"]),
                         **({"role": role} if role else {}),
+                        # 调用方额外传的元数据（weight / weight_label 等）要带上，
+                        # 否则会被这里重建的 dict 吃掉——2026-12-03 实测踩过：
+                        # weight 在 api 层算好了，到这里就凭空消失了。
+                        **{k: v for k, v in (metadata or {}).items() if k not in ("tier", "strength", "salience")},
                     },
                 )
                 base.memory_id = str(mem.get("id", ""))
-                self._ensure_metadata(base.memory_id, text, tier, strength, role=role)
+                self._ensure_metadata(base.memory_id, text, tier, strength, role=role, extra=metadata)
 
         # 4.5) 稀有词 df 增量：真新建了一条记忆才更新（复用已有的不改 df，避免重复计数）。
         #       df 还没懒建时跳过——下次 _ensure_df 全量读 SQLite 会自然包含这一条。
@@ -2050,6 +2054,7 @@ class PersonaMemoryService:
         *,
         links: Optional[List[Dict[str, Any]]] = None,
         role: str = "",
+        extra: Optional[Dict[str, Any]] = None,
     ) -> None:
         """把 observe 侧的元数据补到一条记忆上（merge，不覆盖）。
 
@@ -2086,6 +2091,14 @@ class PersonaMemoryService:
             if role and merged.get("role") != role:
                 merged["role"] = role
                 changed = True
+            # 调用方额外传的元数据（weight / weight_label 等）也要补进来，
+            # 否则「重量」算好了却永远落不到库里——2026-12-03 实测。
+            for _k, _v in (extra or {}).items():
+                if _k in ("tier", "strength", "salience", "role", "links"):
+                    continue
+                if merged.get(_k) != _v:
+                    merged[_k] = _v
+                    changed = True
             if links is None:
                 links = self._build_links(text, self_id=memory_id)
             if links and merged.get("links") != links:
