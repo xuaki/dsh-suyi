@@ -13,6 +13,7 @@
  * 不 import @deepseek-ai/dsh-tools——那个包在 asar 里，link 安装的插件解析不到。
  */
 
+import fs from 'node:fs';
 import { join } from 'node:path';
 
 import { ensureAll, defaultPaths } from './bootstrap.js';
@@ -1294,6 +1295,55 @@ export function apply(ctx) {
     });
   }
 
+  // ---------------- 捕获诊断 ----------------
+  //
+  // 只记「决策」，不记正文：事件类型、长度、跳过原因。
+  // 目的：当日志里没有 /observe 时，能一眼看出是「没收到事件」还是「收到了但被过滤」。
+  const TRACE_MAX = 200 * 1024; // 200KB 上限，超了就重开
+  let tracePath = '';
+  function traceCapture(type, session, event) {
+    try {
+      if (!tracePath) {
+        tracePath = join(defaultPaths().logDir, 'capture-trace.log');
+      }
+      // 只关心用户/助手消息，别的类型太吵
+      if (
+        type !== 'user/message' &&
+        type !== 'assistant/message' &&
+        type !== 'turn/end' &&
+        type !== 'turn/end-detail' &&
+        type !== 'capture-verdict'
+      ) {
+        return
+      }
+      let detail = ''
+      if (type === 'turn/end-detail' || type === 'capture-verdict') {
+        detail = ` ${event?.data?.content || ''}`
+      } else if (type === 'user/message') {
+        const c = event?.data?.content;
+        let text = '';
+        if (typeof c === 'string') text = c;
+        else if (Array.isArray(c)) text = c.map((x) => (typeof x === 'string' ? x : x?.text || '')).join('');
+        const sid = String(session?.id || session?.header?.id || '');
+        const derived = isDerivedHeader(session?.header);
+        const noise = isSystemNoise(text);
+        const short = !text || text.length < 6;
+        const verdict = derived ? 'skip:derived' : noise ? 'skip:noise' : short ? 'skip:short' : 'should-capture';
+        detail = ` len=${text.length} derived=${derived} noise=${noise} -> ${verdict} | ${JSON.stringify(text.slice(0, 40))}`;
+        if (verdict === 'should-capture') detail += ` sid=${sid.slice(0, 12)}`;
+      }
+      const line = `${new Date().toISOString()} ${type}${detail}\n`;
+      fs.appendFileSync(tracePath, line, 'utf8');
+      try {
+        if (fs.statSync(tracePath).size > TRACE_MAX) fs.renameSync(tracePath, tracePath + '.1');
+      } catch {
+        /* 转不动就算了 */
+      }
+    } catch {
+      /* 诊断永远不该影响主流程 */
+    }
+  }
+
   // ---------------- 自动捕获：不依赖模型记得调工具 ----------------
   let offSession = null;
   let offFlush = null;
@@ -1313,6 +1363,10 @@ export function apply(ctx) {
       ctx.on('session/event', (session, event) => {
         try {
           const type = event?.type;
+          // 捕获诊断：把「为什么没记这条」写进文件。
+          // 2026-12-03：日志里一条 /observe 都没有，但会话里明明有用户消息——
+          // 光靠猜找不到原因，所以加这条追踪（只写决策，不写正文）。
+          traceCapture(type, session, event);
           // 工作台压力投影：每条事件都过一遍（turn/step/request/assistant/tool）
           {
             const sid0 = String(session?.id || session?.header?.id || '');
@@ -1339,14 +1393,35 @@ export function apply(ctx) {
 
           const capture = (role, content, seq) => {
             const text = contentText(content).trim();
-            // 太短的、纯语气词的不进记忆（准入闸门还会再拦一道）
-            if (!text || text.length < 6) return;
+            // 诊断：capture 的每个出口都记一笔，2026-12-03 查「没有 /observe」用
+            const traceVerdict = (why) => {
+              try {
+                traceCapture('capture-verdict', session, {
+                  data: { content: `${role} textLen=${text.length} -> ${why} | ${JSON.stringify(text.slice(0, 30))}` },
+                });
+              } catch {
+                /* 诊断不影响主流程 */
+              }
+            };
+            // 太短的、纯语气词的不进记忆（准入闸门还会再拦一道）。
+            // 门槛从 6 降到 2：2026-12-03 发现「宝宝重启了」（5 字）、
+            // 「我饿了」（3 字）、「抱抱我」（3 字）这些短句其实是**最亲的话**，
+            // 反而被一刀切掉。纯语气词（嗯/好的/收到）由 shouldSkipCapture 的
+            // isAckLike 单独挡，不需要靠长度顶。
+            if (!text || text.length < 2) {
+              traceVerdict('skip:short');
+              return;
+            }
             // DSH 会把运行时上下文/时间戳塞进 user 消息里，那不是「用户说的话」。
             // 第一版没挡，结果看板里出现了「Time sampled while preparing turn 17…」
-            if (isSystemNoise(text)) return;
+            if (isSystemNoise(text)) {
+              traceVerdict('skip:noise');
+              return;
+            }
             // 派生会话（子代理）的对话不写回学习：任务书、报告、工具输出
             // 都不是「我和他聊过的事」，写进去只会污染记忆和人格证据。
             if (isDerivedHeader(session?.header)) {
+              traceVerdict('skip:derived');
               if (debug) process.stderr.write(`[suyi] derived session, capture skipped\n`);
               return;
             }
@@ -1354,9 +1429,11 @@ export function apply(ctx) {
             // 不花一次 HTTP 往返，也不占服务端的准入预算。
             const skip = shouldSkipCapture(text, isDuplicate);
             if (skip) {
+              traceVerdict(`skip:fastpath:${skip}`);
               if (debug) process.stderr.write(`[suyi] fast-path skip (${skip}): ${text.slice(0, 24)}\n`);
               return;
             }
+            traceVerdict('SENT');
             const task = client
               .observe({
                 text,
@@ -1409,6 +1486,17 @@ export function apply(ctx) {
           // turn/end：把最终回答写进去，不写思维流
           const last = latestAssistant.get(sessionId);
           latestAssistant.delete(sessionId);
+          // 诊断：这一轮到底有没有拿到最终回答、正文多长（2026-12-03 查「没有 /observe」）
+          try {
+            const txt = last ? contentText(last.content) : '';
+            traceCapture(
+              'turn/end-detail',
+              session,
+              { data: { content: `${last ? 'has-last' : 'NO-LAST'} textLen=${txt.length} sid=${sessionId.slice(0, 12)} pending=${latestAssistant.size}` } },
+            );
+          } catch {
+            /* 诊断不影响主流程 */
+          }
           if (last) {
             capture('assistant', last.content, last.seq);
             // 温度监控：这一轮有没有喊他（数据上"会话越长越少叫"是唯一稳定漂移项）
