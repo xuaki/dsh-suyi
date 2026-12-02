@@ -722,16 +722,33 @@ export function apply(ctx) {
       // 2026-12-03：「跨会话」那次事故——我在这个会话里说「十几天没见」，
       // 其实他中间在**别的会话**跟我聊过（11-24/26/30 都有观察）。
       // 原因不是记忆丢了，是我开场**只拿到「这个会话」的上下文**，没去查溯忆。
-      // 所以这里多拉一次「最近 72 小时聊过什么」：时间窗检索天然跨会话，
-      // 能让新会话（或隔了几天才回来的会话）知道自己错过了什么。
-      const [proactive, recent] = await Promise.all([
+      //
+      // 第一版用 retrieve(since_hours=72)，有两个毛病（实测）：
+      //   ① 72 小时太短，11-30 的板子话题进不来
+      //   ② 语义检索会把**我自己的回复**也捞进来（优先级还更高）
+      // 改用 /memories：按时间倒序 + 带 metadata.role，能只要「他说的」。
+      const [proactive, memories] = await Promise.all([
         client.proactive({ limit: 1 }).catch(() => null),
-        client
-          .retrieve({ query: '最近聊了什么', limit: 4, sinceHours: 72 })
-          .catch(() => null),
+        client.memories({ limit: 200 }).catch(() => null),
       ]);
       const one = renderRecall(proactive?.items);
-      const window = renderRecentWindow(recent?.items);
+      // 只要 role=user 的（他说的），**并且按天各取一条**——
+      // 只取最近 4 条的话会全落在同一天（今天聊得多就把前几天挤没了），
+      // 而这里要治的恰恰是「跨了几天回来」。所以：一天一条，取最近 4 天。
+      const byDay = new Map();
+      for (const m of memories?.items || []) {
+        const role = m?.metadata?.role || m?.role || '';
+        if (role !== 'user') continue;
+        const text = String(m.content || m.summary || '').replace(/\s+/g, ' ').trim();
+        if (text.length < 3) continue;
+        // 引用块/我的回复被「引用」时会带 > 或 ** ——跳过，那不是他直接说的
+        if (text.startsWith('>') || text.startsWith('（')) continue;
+        const day = String(m.created_at || '').slice(0, 10);
+        if (!day || byDay.has(day)) continue; // 每天只留最新一条
+        byDay.set(day, { summary: text, created_at: m.created_at });
+      }
+      const his = [...byDay.values()].slice(0, 4); // 已按时间倒序
+      const window = renderRecentWindow(his);
       recallCache = [one, window].filter(Boolean).join('');
       recallReady = Boolean(recallCache);
     } catch {
