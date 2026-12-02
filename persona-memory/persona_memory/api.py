@@ -29,7 +29,7 @@ from .ui import PAGE
 
 # 构建戳：服务代码一改就换一个。DSH 的 bootstrap 会比对它，
 # 不一致就自己重启服务——改 Python 不用再手动杀进程（2026-11-07 加）。
-SERVICE_BUILD = "2026-11-14-panel-freshness"
+SERVICE_BUILD = "2026-12-03-honest-freshness"
 
 
 def _write_text_atomic(path: str, text: str, *, only_if_changed: bool = True) -> bool:
@@ -373,7 +373,19 @@ def create_app(service: PersonaMemoryService) -> FastAPI:
 
     @app.get("/persona")
     def persona() -> Dict[str, Any]:
-        return service.persona.snapshot()
+        snap = service.persona.snapshot()
+        # 补一个「最后互动时间」：snapshot 里的 last_tick_at 是**心跳**（每次请求都会刷新），
+        # 拿它当"数据新鲜度"会骗人——2026-12-03 实测：面板显示"刚刚更新"，
+        # 但最后一次真实对话是 3 天前、persona_state.json 快 45 小时没落盘了。
+        # 用状态文件的 mtime 更诚实：只有真的 observe/correct 触发过保存，它才会动。
+        try:
+            import os as _os
+
+            path = service.persona_path
+            snap["dynamic"]["last_activity_at"] = round(_os.path.getmtime(path), 1)
+        except Exception:  # noqa: BLE001 —— 拿不到就不给，别让看板崩
+            pass
+        return snap
 
     @app.post("/persona/emotion")
     def emotion(body: EmotionIn) -> Dict[str, Any]:

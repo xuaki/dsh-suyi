@@ -225,17 +225,18 @@ function renderPersona(p) {
     const d = Math.round((v - 0.5) * 100);
     return d > 0 ? `+${d}` : String(d);
   };
-  // 「最后更新时间」：分子都停在基线时，面板看起来像死了一样——
-  // 其实只是很久没被情绪刺激（比如聊了一晚上技术）。给个时间戳，
-  // 人就能分清「平静」和「断线」。
+  // 「最后互动」：用 last_activity_at（状态落盘时间），**不是** last_tick_at。
+  // last_tick_at 是心跳——每次请求都刷新，拿它当新鲜度会骗人：
+  // 2026-12-03 实测面板显示「刚刚更新」，但最后一次真实对话是 3 天前。
+  // 分子都在基线时，人需要能分清「平静」和「断线」。
   const fresh = (() => {
-    const t = Number(d.last_tick_at);
+    const t = Number(d.last_activity_at || d.last_tick_at);
     if (!t) return '';
     const mins = Math.round(Date.now() / 1000 - t);
-    if (mins < 1) return ' · <span class="fresh">刚刚更新</span>';
-    if (mins < 60) return ` · <span class="fresh">${mins} 分钟前更新</span>`;
-    const hrs = Math.round(mins / 60);
-    return ` · <span class="fresh">${hrs} 小时前更新</span>`;
+    if (mins < 1) return ' · <span class="fresh">刚刚还在说话</span>';
+    if (mins < 60) return ` · <span class="fresh">${mins} 分钟前互动</span>`;
+    if (mins < 60 * 24) return ` · <span class="fresh">${Math.round(mins / 60)} 小时前互动</span>`;
+    return ` · <span class="fresh">${Math.round(mins / 60 / 24)} 天前互动</span>`;
   })();
   $('#mood').innerHTML = `
     唤醒 <b>${fix(eff.arousal, 2)}</b> · 效价 <b>${fix(eff.valence, 2)}</b> · 疲劳 <b>${fix(d.fatigue, 2)}</b>${fresh}<br>
