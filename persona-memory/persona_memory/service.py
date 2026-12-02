@@ -291,6 +291,12 @@ MILVUS_MIN_ROWS = 10
 # 可用性/总量的探测结果缓存：这两个数一次请求里只要一次，别每次召回都打一遍 HTTP
 HEALTH_CACHE_SECONDS = 60.0
 
+# 候选晋升为长期记忆的「重量门槛」（2026-12-03，借鉴 SurfCore 的话题级确认）。
+# 低于这个重量的候选不晋升——它们会留在 candidate 里自然淡出。
+# 0.2 = 「普通」档的下限；再低的（过程记录、纯确认、极短句）不值得占长期记忆的位置。
+# engage / explicit 豁免：他主动说的、或我明确想留的，再短也留。
+PROMOTE_MIN_WEIGHT = 0.2
+
 
 @dataclass
 class ObservationResult:
@@ -1852,6 +1858,26 @@ class PersonaMemoryService:
             threshold = 0.5 if strong else 0.1
             need_days = 0 if strong else 1
             ready = days_span >= need_days and agg["net"] >= threshold
+
+            # 话题级确认（2026-12-03，借鉴 SurfCore 的「一个话题结束时单独确认收录」）：
+            # 晋升原来是**只看 tier 和天数**——于是「重启了喔」和
+            # 「这系统就是你的一部分构成」用同一把尺子，口水话照样能进长期记忆。
+            # 现在加一道重量闸：太轻的候选不晋升，留在 candidate 里自然淡出。
+            #
+            # 但 **engage / explicit 豁免**：那是他主动说的、或我明确想留的，
+            # 哪怕很短很「像口水」（「我饿了」「抱抱我」）也应该留下。
+            if ready and not strong:
+                try:
+                    from .salience import effective_weight
+
+                    _w, _w_by = effective_weight(meta)
+                    if _w < PROMOTE_MIN_WEIGHT:
+                        skipped.append(
+                            {"id": mid, "reason": f"low_weight({_w:.2f},{_w_by})"}
+                        )
+                        continue
+                except Exception:  # noqa: BLE001 —— 打分坏了就按原规则走
+                    pass
 
             if ready:
                 try:
