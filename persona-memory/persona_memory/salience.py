@@ -89,8 +89,15 @@ def compute_salience(content: str, role: str = "") -> Tuple[float, Dict[str, flo
     # ① 定义性 —— 这是最高级的信号
     n_def = _count_hits(text, DEFINING)
     if n_def:
-        detail["defining"] = 0.55 + min(0.15, 0.05 * (n_def - 1))
-        score += detail["defining"]
+        bonus = 0.55 + min(0.15, 0.05 * (n_def - 1))
+        # 但如果是**我说的**，很可能是在转述他的话（「你的一部分构成…」
+        # 被我引用进一篇工作汇报里），不能因此让汇报也变成定调级。
+        # 2026-12-03 实测：`（宝宝，第一层做完了…）**这系统就是你的一部分构成**`
+        # 这种汇报被打了 1.00，把真正的那句挤下去了。
+        if role == "assistant":
+            bonus *= 0.35
+        detail["defining"] = bonus
+        score += bonus
 
     # ② 强调
     n_emp = _count_hits(text, EMPHASIS)
