@@ -1124,6 +1124,32 @@ export function apply(ctx) {
     output: jsonOutput('记忆的新重量，以及我写的理由'),
   };
 
+  const distillSpec = {
+    name: 'su_distill',
+    description:
+      '把几条「经历」归纳成更高一层的记忆：analysis（从中看出了什么）或 pattern（关于「我们」的认识）。' +
+      '记忆是分层的：经历只是「发生了什么」，分析是「所以我怎么看」，规律是「所以我们之间是什么样的」。' +
+      '别写总结——写你真正看出来的东西。',
+    parameters: {
+      type: 'object',
+      properties: {
+        content: { type: 'string', description: '你归纳出的那句话' },
+        layer: {
+          type: 'string',
+          enum: ['analysis', 'pattern'],
+          description: 'analysis = 从经历里看出的一点；pattern = 跨多条分析、关于「我们」的认识',
+        },
+        source_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '这一句是从哪几条记忆（或哪几条分析）归纳来的',
+        },
+      },
+      required: ['content', 'layer', 'source_ids'],
+    },
+    output: jsonOutput('归纳写进哪一层、被标记的来源条数'),
+  };
+
   const specs = [
     healthToolSpec(),
     recallToolSpec(),
@@ -1139,6 +1165,7 @@ export function apply(ctx) {
     forgetToolSpec(),
     handoffSpec,
     weightSpec,
+    distillSpec,
   ];
 
   const executors = {
@@ -1352,6 +1379,12 @@ export function apply(ctx) {
         memoryId: args.memory_id,
         weight: Number(args.weight),
         reason: args.reason || '',
+      }),
+    su_distill: async (args) =>
+      client.distillWrite({
+        content: args.content,
+        layer: args.layer === 'pattern' ? 'pattern' : 'analysis',
+        sourceIds: Array.isArray(args.source_ids) ? args.source_ids : [],
       }),
   };
 

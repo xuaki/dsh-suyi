@@ -65,6 +65,7 @@ Run-Check 'test_smoke'      $py @(Join-Path $root 'test_smoke.py')   $root
 Run-Check 'test_harvest'    $py @(Join-Path $root 'test_harvest.py') $root
 Run-Check 'test_gaps'       $py @(Join-Path $root 'test_gaps.py')    $root
 Run-Check 'test_salience'   $py @(Join-Path $root 'test_salience.py') $root
+Run-Check 'test_distill'    $py @(Join-Path $root 'test_distill.py')  $root
 Run-Check 'test_emotion'    $py @(Join-Path $root 'test_emotion.py') $root
 Run-Check 'test_persist'    $py @(Join-Path $root 'test_persist.py') $root
 Run-Check 'test_garbled'    $py @(Join-Path $root 'test_garbled.py') $root

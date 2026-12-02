@@ -193,4 +193,18 @@ export class SuyiClient {
       `/memories/weighted?limit=${encodeURIComponent(limit)}&min_weight=${encodeURIComponent(minWeight)}`,
     );
   }
+
+  /** 找出「哪些经历该被归纳」（记忆三层：经历 → 分析 → 规律）。 */
+  distillCandidates({ limit = 3 } = {}) {
+    return this._req('GET', `/distill/candidates?limit=${encodeURIComponent(limit)}`);
+  }
+
+  /** 把一条「分析」或「规律」写下来。 */
+  distillWrite({ content, layer = 'analysis', sourceIds = [] }) {
+    return this._req('POST', '/distill/write', {
+      content,
+      layer,
+      source_ids: sourceIds,
+    });
+  }
 }

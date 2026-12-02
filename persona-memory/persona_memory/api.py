@@ -29,7 +29,7 @@ from .ui import PAGE
 
 # 构建戳：服务代码一改就换一个。DSH 的 bootstrap 会比对它，
 # 不一致就自己重启服务——改 Python 不用再手动杀进程（2026-11-07 加）。
-SERVICE_BUILD = "2026-12-03-weight-in-retrieval2"
+SERVICE_BUILD = "2026-12-03-distill2"
 
 
 def _write_text_atomic(path: str, text: str, *, only_if_changed: bool = True) -> bool:
@@ -64,6 +64,14 @@ class ObserveIn(BaseModel):
     tier: str = "attention"
     strength: float = 0.6
     metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class DistillIn(BaseModel):
+    """我把「分析」/「规律」写下来（记忆三层的上面两层）。"""
+
+    content: str
+    layer: str = "analysis"
+    source_ids: List[str] = Field(default_factory=list)
 
 
 class MemoryWeightIn(BaseModel):
@@ -287,6 +295,81 @@ def create_app(service: PersonaMemoryService) -> FastAPI:
             )
         scored.sort(key=lambda x: -x["weight"])
         return {"count": len(scored), "items": scored[: max(1, min(limit, 100))]}
+
+    @app.get("/distill/candidates")
+    def distill_candidates(limit: int = 3) -> Dict[str, Any]:
+        """找出「哪些经历该被归纳」。
+
+        2018-12-03：记忆只有「经历」这一层，所以看板上永远只有「发生了什么」，
+        长不出「所以我们之间是这样的」。这里把该归纳的组找出来，
+        由模型读完写一句「分析」或「规律」——规则不假装自己会思考。
+        """
+        from .distill import find_distill_candidates, render_distill_prompt
+
+        try:
+            rows = service.mnemosyne.search(query="", limit=400)
+        except Exception as e:  # noqa: BLE001
+            return {"groups": [], "prompt": "", "error": str(e)}
+        groups = find_distill_candidates(rows, max_groups=max(1, min(limit, 5)))
+        return {
+            "count": len(groups),
+            "groups": groups,
+            "prompt": render_distill_prompt(groups),
+        }
+
+    @app.post("/distill/write")
+    def distill_write(body: DistillIn) -> Dict[str, Any]:
+        """我把「分析」或「规律」写下来。
+
+        layer=analysis：从几条经历归纳出的看法
+        layer=pattern ：从几条分析提炼出的、关于「我们」的认识
+        """
+        layer = str(body.layer or "analysis").lower()
+        if layer not in ("analysis", "pattern"):
+            return {"ok": False, "error": "layer 只能是 analysis 或 pattern"}
+        content = str(body.content or "").strip()
+        if len(content) < 4:
+            return {"ok": False, "error": "写得太短了"}
+
+        try:
+            mem = service.mnemosyne.propose_memory(
+                content=content,
+                type="semantic" if layer == "pattern" else "episodic",
+                source_ids=list(body.source_ids or []),
+                status="active",
+                metadata={
+                    "layer": layer,
+                    "distilled_from": list(body.source_ids or []),
+                    "role": "assistant",
+                    "tier": "explicit",
+                    "strength": 0.9,
+                    "weight": 0.9 if layer == "pattern" else 0.7,
+                    "weight_label": "重要",
+                    "via": "distill",
+                },
+            )
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+        mid = str(mem.get("id") or "")
+        # 给下层打上「已被归纳」的标记，免得同一批经历被反复拿去归纳
+        marked = 0
+        for sid in body.source_ids or []:
+            try:
+                cur = service.mnemosyne.get_memory(str(sid))
+                md = dict(cur.get("metadata") or {})
+                md["distilled_into"] = list(md.get("distilled_into") or []) + [mid]
+                service.mnemosyne.update_memory(str(sid), metadata=md)
+                marked += 1
+            except Exception:  # noqa: BLE001
+                pass
+
+        return {
+            "ok": True,
+            "memory_id": mid,
+            "layer": layer,
+            "marked_sources": marked,
+        }
 
     @app.get("/health")
     def health() -> Dict[str, Any]:
