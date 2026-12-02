@@ -1312,12 +1312,19 @@ export function apply(ctx) {
         type !== 'assistant/message' &&
         type !== 'turn/end' &&
         type !== 'turn/end-detail' &&
-        type !== 'capture-verdict'
+        type !== 'capture-verdict' &&
+        type !== 'capture-ack' &&
+        type !== 'capture-error'
       ) {
         return
       }
       let detail = ''
-      if (type === 'turn/end-detail' || type === 'capture-verdict') {
+      if (
+        type === 'turn/end-detail' ||
+        type === 'capture-verdict' ||
+        type === 'capture-ack' ||
+        type === 'capture-error'
+      ) {
         detail = ` ${event?.data?.content || ''}`
       } else if (type === 'user/message') {
         const c = event?.data?.content;
@@ -1447,8 +1454,35 @@ export function apply(ctx) {
                   via: 'auto_capture',
                 },
               })
+              .then((res) => {
+                // 成功也记一笔：只有「SENT」没有「ACK」说明请求发出去了但没回来
+                try {
+                  const admitted = res && typeof res === 'object' ? res.admitted : undefined;
+                  traceCapture('capture-ack', session, {
+                    data: {
+                      content: `${role} admitted=${admitted} reason=${JSON.stringify(
+                        (res && res.reason) || '',
+                      ).slice(0, 60)}`,
+                    },
+                  });
+                } catch {
+                  /* 诊断不影响主流程 */
+                }
+                return res;
+              })
               .catch((err) => {
-                if (debug) process.stderr.write(`[suyi] capture skipped: ${err}\n`);
+                // 2026-12-03：这里原来只在 debug 下打日志，导致
+                // 「trace 说 SENT、服务端却一条 /observe 都没有」时完全查不到原因。
+                // 失败必须留痕——静默吞异常的老毛病不能再犯。
+                const msg = err && err.message ? err.message : String(err);
+                try {
+                  traceCapture('capture-error', session, {
+                    data: { content: `${role} ${msg.slice(0, 160)}` },
+                  });
+                } catch {
+                  /* 诊断不影响主流程 */
+                }
+                if (debug) process.stderr.write(`[suyi] capture failed: ${msg}\n`);
               });
             pending.add(task);
             task.finally(() => pending.delete(task));

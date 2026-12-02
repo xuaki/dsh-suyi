@@ -56,18 +56,42 @@ from .vector_memory import MemoryVectorIndex
 
 # 情绪线索词 → 分子释放。故意保守：只识别明确的情绪表达，避免过度解读。
 EMOTION_CUES: Dict[str, Dict[str, float]] = {
+    # --- 正向 ---
     "开心": {"dopamine": 0.55, "endorphin": 0.3},
     "高兴": {"dopamine": 0.5, "serotonin": 0.2},
     "太好了": {"dopamine": 0.6, "oxytocin": 0.2},
     "喜欢": {"oxytocin": 0.35, "dopamine": 0.3},
     "爱你": {"oxytocin": 0.6, "endorphin": 0.3},
     "抱抱": {"oxytocin": 0.5, "endorphin": 0.2},
+    # 2026-12-03 补：实测「哈哈哈哈这个太好笑了」**一点反应都没有**——
+    # 词表原来只有 13 个词，日常口语里最常见的那些喜悦/低落全漏了。
+    # 注意排序：更具体的词放前面（「太好了」已经在上面，不会被「好了」抢）。
+    "太好笑": {"dopamine": 0.5, "endorphin": 0.35},
+    "好笑": {"dopamine": 0.45, "endorphin": 0.3},
+    "哈哈": {"dopamine": 0.4, "endorphin": 0.25},
+    "笑死": {"dopamine": 0.5, "endorphin": 0.35},
+    "好玩": {"dopamine": 0.4, "endorphin": 0.25},
+    "有趣": {"dopamine": 0.35, "serotonin": 0.2},
+    "好棒": {"dopamine": 0.45, "serotonin": 0.25},
+    "真厉害": {"dopamine": 0.4, "serotonin": 0.2},
+    "舒服": {"serotonin": 0.3, "endorphin": 0.25},
+    "放松": {"gaba": 0.35, "serotonin": 0.25},
+    "愉快": {"dopamine": 0.45, "serotonin": 0.3},
+    "爽": {"dopamine": 0.4, "endorphin": 0.3},
+    # --- 负向 ---
     "害怕": {"cortisol": 0.5, "adrenaline": 0.6},
     "焦虑": {"cortisol": 0.6, "noradrenaline": 0.35},
     "难过": {"cortisol": 0.4, "prolactin": 0.3},
     "累": {"cortisol": 0.3, "melatonin": 0.35},
     "生气": {"testosterone": 0.5, "adrenaline": 0.5, "noradrenaline": 0.3},
     "烦": {"cortisol": 0.35, "noradrenaline": 0.3},
+    "失望": {"cortisol": 0.35, "prolactin": 0.3},
+    "委屈": {"cortisol": 0.4, "prolactin": 0.35},
+    "孤独": {"cortisol": 0.35, "prolactin": 0.3},
+    "想哭": {"prolactin": 0.4, "cortisol": 0.35},
+    "心疼": {"oxytocin": 0.35, "cortisol": 0.25},
+    "担心": {"cortisol": 0.35, "noradrenaline": 0.3},
+    # --- 中性 ---
     "谢谢": {"oxytocin": 0.3, "serotonin": 0.2},
     "睡": {"melatonin": 0.6, "gaba": 0.3},
 }
